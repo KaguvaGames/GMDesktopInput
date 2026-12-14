@@ -1,0 +1,414 @@
+[gml_api]
+module GMDesktopInput;
+
+// GMDesktopInput: unusual inputs a desktop computer already has.
+//   Lid angle          how far a MacBook is open, in degrees
+//   Trackpad           how hard it is pressed (Force Touch, Mac) and where the fingers are (Mac, Windows, Linux)
+//   Typing rhythm      speed, steadiness and bursts of the keys pressed in the game's own window
+//   Desktop windows    the rectangles of the windows on the desktop, and the edges a character can stand on
+//   Keyboard lights    Caps Lock, Num Lock and Scroll Lock as small lamps
+//
+// Flow: desktop_input_is_available(DesktopInput.X) -> desktop_input_x_start(..., callback) -> read it whenever you like
+// -> desktop_input_x_stop(). At the end of the game everything stops and the lights are put back by themselves.
+//
+// Functions that do something return a DesktopInputError (Ok = 0, failures < 0); desktop_input_last_error() explains the last
+// failure. Phones and browsers have the same functions: they answer NotSupported.
+//
+// Coordinates of windows: the desktop's, origin at the top left of the main screen, y down. Pixels on Windows and Linux,
+// points on macOS: the same as window_get_x() / window_get_y().
+//
+// Every input has a made-up source for tests and for computers without the hardware: desktop_input_test_mode(input, true),
+// then the desktop_input_test_... functions.
+
+// ------------------------------------------------------------------------------------------------ enums
+
+[global, bind = typed_gml]
+enum DesktopInputError : int32
+{
+    Ok = 0,
+    NotSupported = -1,     // this platform (or this desktop) can't do it at all
+    NotAvailable = -2,     // the platform can, this computer has no such part (a Mac without the lid sensor)
+    PermissionNeeded = -3, // the system wants a permission first: desktop_input_last_error() says which
+    InvalidArgument = -4,
+    NoWindow = -5,         // the game's window was not found
+    NotStarted = -6,
+    Failed = -7            // the system refused: desktop_input_last_error() has the details
+}
+
+// What desktop_input_is_available asks about
+[global, bind = typed_gml]
+enum DesktopInput : int32
+{
+    LidAngle = 0,
+    TrackpadPressure = 1,
+    TrackpadTouches = 2,
+    TypingRhythm = 3,
+    DesktopWindows = 4,
+    LockLights = 5
+}
+
+[global, bind = typed_gml]
+enum DesktopInputLight : int32
+{
+    CapsLock = 0,
+    NumLock = 1,
+    ScrollLock = 2
+}
+
+[global, bind = typed_gml]
+enum DesktopInputTypingType : int32
+{
+    Stroke = 0,        // a key went down (never which one)
+    BurstStarted = 1,  // the third key in a row without a pause
+    BurstEnded = 2     // a pause after a burst: count, duration, speed and steadiness are those of the whole burst
+}
+
+[global, bind = typed_gml]
+enum DesktopInputWindowsCoverage : int32
+{
+    None = 0,          // no windows can be seen here
+    All = 1,           // every window on the desktop
+    OnlyX11 = 2        // a Wayland desktop: only the windows of programs that run through XWayland, like the game itself
+}
+
+// ------------------------------------------------------------------------------------------------ structs
+
+// The argument of the desktop_input_lid_start callback
+[global]
+class `[[DesktopInputLidEvent]]` prototype Object
+{
+    // Degrees: 0 is shut
+    [field] property angle : real { get; set; }
+    // The angle of the event before this one
+    [field] property previous : real { get; set; }
+    // Degrees per second, above 0 while it opens
+    [field] property velocity : real { get; set; }
+}
+
+// The argument of the desktop_input_trackpad_start callback: the press went to another stage
+[global]
+class `[[DesktopInputPressureEvent]]` prototype Object
+{
+    // 0: not pressed, 1: clicked, 2: pressed deep (Force Touch's second click)
+    [field] property stage : int32 { get; set; }
+    [field] property previous : int32 { get; set; }
+    // 0 to 1 inside this stage
+    [field] property pressure : real { get; set; }
+}
+
+// One finger on the trackpad
+[global]
+class `[[DesktopInputTouch]]` prototype Object
+{
+    // The same number as long as the finger stays down
+    [field] property id : int32 { get; set; }
+    // 0 to 1 over the trackpad, from its top left
+    [field] property x : real { get; set; }
+    [field] property y : real { get; set; }
+    // 0 to 1 where the trackpad tells (some on Windows and Linux), else -1
+    [field] property pressure : real { get; set; }
+}
+
+[global]
+class `[[DesktopInputTouchList]]` prototype Object
+{
+    // DesktopInputError
+    [field] property error : int32 { get; set; }
+    [field] property count : int32 { get; set; }
+    [field, type_hint = `DesktopInputTouch[]`]
+    property touches : gmval { get; set; }
+}
+
+// The rhythm right now. Times only: no key is ever written down
+[global]
+class `[[DesktopInputTyping]]` prototype Object
+{
+    // DesktopInputError
+    [field] property error : int32 { get; set; }
+    // Over the last two seconds at most; falls as soon as the keys stop
+    [field] property keys_per_second : real { get; set; }
+    // keys_per_second * 12 (a word is counted as five keys)
+    [field] property words_per_minute : real { get; set; }
+    // 1: like a clock, 0: all over the place (or fewer than four keys)
+    [field] property steadiness : real { get; set; }
+    [field] property in_burst : bool { get; set; }
+    // Keys since the last pause
+    [field] property burst_count : int32 { get; set; }
+    // ms since the first of them
+    [field] property burst_ms : real { get; set; }
+    // ms since the last key, -1 before the first
+    [field] property since_last_ms : real { get; set; }
+    // Keys since desktop_input_typing_start or desktop_input_typing_reset
+    [field] property total : int32 { get; set; }
+}
+
+// The argument of the desktop_input_typing_start callback
+[global]
+class `[[DesktopInputTypingEvent]]` prototype Object
+{
+    // DesktopInputTypingType
+    [field] property type : int32 { get; set; }
+    // Stroke: ms since the key before it, 0 for the first after a pause
+    [field] property gap_ms : real { get; set; }
+    [field] property count : int32 { get; set; }
+    [field] property duration_ms : real { get; set; }
+    [field] property keys_per_second : real { get; set; }
+    [field] property steadiness : real { get; set; }
+}
+
+// One window on the desktop
+[global]
+class `[[DesktopInputWindow]]` prototype Object
+{
+    // The same number as long as the window is open
+    [field] property id : real { get; set; }
+    [field] property x : real { get; set; }
+    [field] property y : real { get; set; }
+    [field] property width : real { get; set; }
+    [field] property height : real { get; set; }
+    // 0: in front of all others
+    [field] property order : int32 { get; set; }
+    // The game's own window
+    [field] property is_game : bool { get; set; }
+}
+
+[global]
+class `[[DesktopInputWindowList]]` prototype Object
+{
+    // DesktopInputError
+    [field] property error : int32 { get; set; }
+    // Goes up with every change: the same number means the same windows
+    [field] property version : int32 { get; set; }
+    // The whole desktop, all screens together
+    [field] property desktop_x : real { get; set; }
+    [field] property desktop_y : real { get; set; }
+    [field] property desktop_width : real { get; set; }
+    [field] property desktop_height : real { get; set; }
+    [field] property count : int32 { get; set; }
+    // Front to back
+    [field, type_hint = `DesktopInputWindow[]`]
+    property windows : gmval { get; set; }
+}
+
+// A piece of a window's top edge that no window in front covers
+[global]
+class `[[DesktopInputPlatform]]` prototype Object
+{
+    [field] property window : real { get; set; }
+    [field] property x : real { get; set; }
+    [field] property y : real { get; set; }
+    [field] property width : real { get; set; }
+}
+
+[global]
+class `[[DesktopInputPlatformList]]` prototype Object
+{
+    // DesktopInputError
+    [field] property error : int32 { get; set; }
+    // The version of the window list they were cut from
+    [field] property version : int32 { get; set; }
+    [field] property count : int32 { get; set; }
+    // Top to bottom, then left to right
+    [field, type_hint = `DesktopInputPlatform[]`]
+    property platforms : gmval { get; set; }
+}
+
+// The argument of the desktop_input_windows_start callback: at most one per look at the desktop
+[global]
+class `[[DesktopInputWindowsEvent]]` prototype Object
+{
+    [field] property version : int32 { get; set; }
+    // Window ids. The first event has every window in `added`
+    [field, type_hint = `real[]`]
+    property added : gmval { get; set; }
+    [field, type_hint = `real[]`]
+    property removed : gmval { get; set; }
+    // Moved or resized
+    [field, type_hint = `real[]`]
+    property moved : gmval { get; set; }
+    // Another window is in front of another now
+    [field] property order_changed : bool { get; set; }
+}
+
+// ------------------------------------------------------------------------------------------------ library
+
+// "GMDesktopInput 1.0.0 (windows)"
+[global]
+function desktop_input_get_version() : string;
+
+// The DesktopInputError of the last call that can fail
+[global]
+function desktop_input_last_error_code() : int32;
+
+// The same in words, "" after a success
+[global]
+function desktop_input_last_error() : string;
+
+// true when this computer can do it now (DesktopInput)
+[global]
+function desktop_input_is_available(input : int32) : bool;
+
+// The reason when it can't: NotSupported, NotAvailable or PermissionNeeded (Ok when it can)
+[global]
+function desktop_input_get_availability(input : int32) : int32;
+
+// Uses this native window as the game's, instead of the one found by itself: int64(window_handle()). 0: find it again.
+[global]
+function desktop_input_set_window_handle(handle : real) : int32;
+
+// Stops everything, forgets the callbacks and puts the lights back. Runs by itself at the end of the game.
+[global, finish_fn]
+function desktop_input_shutdown() : unit;
+
+// ------------------------------------------------------------------------------------------------ lid
+
+// Watches the lid. callback(DesktopInputLidEvent) each time it moved by min_change degrees or more (1 is the sensor's
+// own step), about 30 times a second at most. The first event comes at once with the angle it has now.
+[global]
+function desktop_input_lid_start(min_change : real, callback : func) : int32;
+
+[global]
+function desktop_input_lid_stop() : int32;
+
+[global]
+function desktop_input_lid_is_active() : bool;
+
+// Degrees, 0 is shut; -1 when it isn't known
+[global]
+function desktop_input_lid_get_angle() : real;
+
+// Degrees per second, above 0 while it opens
+[global]
+function desktop_input_lid_get_velocity() : real;
+
+// ------------------------------------------------------------------------------------------------ trackpad
+
+// Watches the trackpad over the game's window: pressure (TrackpadPressure) and fingers (TrackpadTouches), whichever this
+// computer has. callback(DesktopInputPressureEvent) when the press goes to another stage.
+[global]
+function desktop_input_trackpad_start(callback : func) : int32;
+
+[global]
+function desktop_input_trackpad_stop() : int32;
+
+[global]
+function desktop_input_trackpad_is_active() : bool;
+
+// 0: not pressed, 1: clicked, 2: deep
+[global]
+function desktop_input_trackpad_get_stage() : int32;
+
+// 0 to 1 inside the stage
+[global]
+function desktop_input_trackpad_get_pressure() : real;
+
+[global, bind = typed_gml, type_hint = `DesktopInputTouchList`]
+function desktop_input_trackpad_get_touches() : gmval;
+
+// ------------------------------------------------------------------------------------------------ typing
+
+// Listens to the rhythm of the keys pressed in the game's own window (never elsewhere, and never which keys). Held keys
+// count once, Shift, Ctrl, Alt and the like don't count. A gap longer than pause_ms ends a burst (50 to 10000; 700 is
+// a good start). callback(DesktopInputTypingEvent).
+[global]
+function desktop_input_typing_start(pause_ms : real, callback : func) : int32;
+
+[global]
+function desktop_input_typing_stop() : int32;
+
+[global]
+function desktop_input_typing_is_active() : bool;
+
+[global, bind = typed_gml, type_hint = `DesktopInputTyping`]
+function desktop_input_typing_get() : gmval;
+
+// Forgets the rhythm so far
+[global]
+function desktop_input_typing_reset() : int32;
+
+// ------------------------------------------------------------------------------------------------ windows
+
+// Watches the windows on the desktop, rate times a second (1 to 60; 30 is smooth). Minimised and invisible windows, the
+// desktop itself, taskbars and docks are left out. callback(DesktopInputWindowsEvent) when something changed.
+[global]
+function desktop_input_windows_start(rate : real, callback : func) : int32;
+
+[global]
+function desktop_input_windows_stop() : int32;
+
+[global]
+function desktop_input_windows_is_active() : bool;
+
+// DesktopInputWindowsCoverage: can all windows be seen here?
+[global]
+function desktop_input_windows_get_coverage() : int32;
+
+// The windows as of the last look, front to back
+[global, bind = typed_gml, type_hint = `DesktopInputWindowList`]
+function desktop_input_windows_get() : gmval;
+
+// The top edges to stand on: the pieces no window in front covers, at least min_width wide. with_game = false leaves the
+// game's own window out (right for a game that is drawn over the whole desktop): it then neither covers nor carries.
+[global, bind = typed_gml, type_hint = `DesktopInputPlatformList`]
+function desktop_input_windows_get_platforms(min_width : real, with_game : bool) : gmval;
+
+// The window's title, asked only when you call this. "" with PermissionNeeded on macOS unless the player allowed the game
+// to record the screen; this function never asks for that.
+[global]
+function desktop_input_window_get_title(id : real) : string;
+
+// The name of the program the window belongs to. Needs no permission.
+[global]
+function desktop_input_window_get_app(id : real) : string;
+
+// ------------------------------------------------------------------------------------------------ lights
+
+// Is this lamp there to use? (DesktopInputLight) Macs only have Caps Lock.
+[global]
+function desktop_input_light_is_available(light : int32) : bool;
+
+// Lit now?
+[global]
+function desktop_input_light_get(light : int32) : bool;
+
+// Switches a lamp. The first call remembers how all of them were. On Windows and Linux only the lamp changes, the lock
+// itself doesn't; on macOS Caps Lock itself changes, so it is put back while another program is in front.
+[global]
+function desktop_input_light_set(light : int32, on : bool) : int32;
+
+// Puts all lamps back as the keyboard wants them
+[global]
+function desktop_input_lights_release() : int32;
+
+// Has the game switched a lamp it didn't put back yet?
+[global]
+function desktop_input_lights_are_held() : bool;
+
+// ------------------------------------------------------------------------------------------------ made-up input
+
+// Replaces an input by a made-up one (or back). Stops that input first. Works on every desktop system.
+[global]
+function desktop_input_test_mode(input : int32, enable : bool) : int32;
+
+[global]
+function desktop_input_test_lid(angle : real) : int32;
+
+// stage 0 to 2, pressure 0 to 1
+[global]
+function desktop_input_test_pressure(stage : int32, pressure : real) : int32;
+
+// A finger at x, y (0 to 1), or lifted with down = false
+[global]
+function desktop_input_test_touch(id : int32, x : real, y : real, down : bool) : int32;
+
+// The made-up clock moves on by ms, and then a key goes down (key = true) or nothing happens
+[global]
+function desktop_input_test_typing(ms : real, key : bool) : int32;
+
+// Opens a made-up window in front of the others, or moves the one with this id. id 1 is the game's own.
+[global]
+function desktop_input_test_window(id : real, x : real, y : real, width : real, height : real) : int32;
+
+// To the front (front = true) or closed
+[global]
+function desktop_input_test_window_order(id : real, front : bool) : int32;

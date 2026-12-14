@@ -1,0 +1,10 @@
+# build trees
+**/source/out/
+**/source/build/
+output/
+# binaries built by CMake into the extension folder
+source/GMDesktopInput_gml/extensions/GMDesktopInput/*.pdb
+source/GMDesktopInput_gml/extensions/GMDesktopInput/*.lib
+source/GMDesktopInput_gml/extensions/GMDesktopInput/*.exp
+.DS_Store
+_work/

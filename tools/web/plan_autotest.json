@@ -1,0 +1,15 @@
+{
+  "timeout": 300000,
+  "pre": [],
+  "steps": [
+    {"until": "shot 0_tests ", "timeout": 200000},
+    {"shot": "tests"},
+    {"until": "shot 1_desktop_real ", "timeout": 60000},
+    {"shot": "desktop"},
+    {"until": "shot 3_lid ", "timeout": 60000},
+    {"shot": "lid"},
+    {"until": "shot 6_lights ", "timeout": 60000},
+    {"shot": "lights"},
+    {"until": "RESULT=", "timeout": 60000}
+  ]
+}
