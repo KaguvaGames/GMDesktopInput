@@ -16,6 +16,19 @@ lamps. Functions start with **`desktop_input_`**. No device to buy, no permissio
 On **Android, iOS and HTML5** the same functions exist and answer `NotSupported`, so a game can keep its calls.
 Ask first with `desktop_input_is_available(input)`; `desktop_input_get_availability(input)` and `desktop_input_last_error()` say why not.
 
+## When to use it
+
+**A good choice for:**
+
+- Playful experiments on computers: heroes on the edges of real windows, or a train driven by typing rhythm.
+- Desktop pets that need to know where other windows are.
+
+**Better with something else:**
+
+- Main controls of a game: use the keyboard, mouse or gamepad functions, since most of these inputs need certain hardware.
+- Transparent or click-through game windows: use GMWindow. This one only tells where other windows are.
+- Games that depend on a MacBook's lid or trackpad pressure: we have never tested them on a real MacBook.
+
 ## Quick start
 
 ```gml
