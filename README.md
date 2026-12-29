@@ -194,9 +194,9 @@ without a pause longer than `pause_ms`. A held key counts once; Shift, Ctrl and 
 Without GameMaker: `tests/core_test.cpp` (the engine, this machine's windows, the lamps, a crash with the lamps held) and
 `tests/mac_events.mm` (key presses on macOS).
 
-GMDesktopInput: free to use, also in games you sell. Your game's credits must say "Uses GMDesktopInput by Kaguva Games". See [LICENSE](LICENSE). No third-party code.
+GMDesktopInput: free to use, also in games you sell. Your game's credits must say "Uses GMDesktopInput by Kaguva". See [LICENSE](LICENSE). No third-party code.
 
 ## Support
 
-GMDesktopInput is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva Games
+GMDesktopInput is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva
 on Ko-fi: https://ko-fi.com/kaguva. Tips pay for new extensions and test devices. They are never required.
